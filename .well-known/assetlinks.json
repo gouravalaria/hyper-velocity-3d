@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.gouravalaria.twa",
+        "sha256_cert_fingerprints": ["08:3D:74:45:11:63:CC:12:55:65:C8:85:3F:F7:91:F1:A6:B9:7C:21:1B:04:2A:91:39:25:CC:23:EB:B5:62:AD"]
+      }
+    }]
