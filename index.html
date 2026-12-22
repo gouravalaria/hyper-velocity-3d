@@ -2478,7 +2478,8 @@
           });
           window.addEventListener('keyup', (e) => { this.keys[e.code] = false; });
 
-          // Touch + mouse drag steering
+          // Proper multi-touch drag steering (tracks exact touch.identifier so Nitro/Brake never conflict or jerk!)
+          let dragTouchId = null;
           const startDrag = (clientX) => {
             this.audio.unlock();
             if (this.state === 'playing' && this.save.settings.touchMode === 'drag') {
@@ -2487,29 +2488,87 @@
           };
           const moveDrag = (clientX) => {
             if (this.state === 'playing' && this.save.settings.touchMode === 'drag' && this.touchState.dragX !== null) {
-              this.playerX = clamp(this.playerX + (clientX - this.touchState.dragX) * 0.045, -ROAD_WIDTH / 2 + 1.25, ROAD_WIDTH / 2 - 1.25);
+              this.playerX = clamp(this.playerX + (clientX - this.touchState.dragX) * 0.045, -ROAD_WIDTH / 2 + 1.18, ROAD_WIDTH / 2 - 1.18);
               this.touchState.dragX = clientX;
             }
           };
-          const endDrag = () => { this.touchState.dragX = null; };
+          const endDrag = () => { dragTouchId = null; this.touchState.dragX = null; };
 
-          this.canvas.addEventListener('touchstart', (e) => startDrag(e.touches[0].clientX), { passive: true });
-          this.canvas.addEventListener('touchmove', (e) => moveDrag(e.touches[0].clientX), { passive: true });
-          this.canvas.addEventListener('touchend', endDrag, { passive: true });
-          this.canvas.addEventListener('mousedown', (e) => startDrag(e.clientX));
+          this.canvas.addEventListener('touchstart', (e) => {
+            if (e.target !== this.canvas) return;
+            this.audio.unlock();
+            if (this.state === 'playing' && this.save.settings.touchMode === 'drag' && dragTouchId === null) {
+              const t = e.changedTouches[0];
+              if (t) { dragTouchId = t.identifier; this.touchState.dragX = t.clientX; }
+            }
+          }, { passive: true });
+          this.canvas.addEventListener('touchmove', (e) => {
+            if (dragTouchId === null || this.state !== 'playing' || this.save.settings.touchMode !== 'drag') return;
+            for (const t of e.changedTouches) {
+              if (t.identifier === dragTouchId) {
+                moveDrag(t.clientX);
+                break;
+              }
+            }
+          }, { passive: true });
+          const onCanvasTouchEnd = (e) => {
+            if (dragTouchId === null) return;
+            for (const t of e.changedTouches) {
+              if (t.identifier === dragTouchId) { endDrag(); break; }
+            }
+          };
+          this.canvas.addEventListener('touchend', onCanvasTouchEnd, { passive: true });
+          this.canvas.addEventListener('touchcancel', onCanvasTouchEnd, { passive: true });
+          this.canvas.addEventListener('mousedown', (e) => { if (e.target === this.canvas) startDrag(e.clientX); });
           window.addEventListener('mousemove', (e) => moveDrag(e.clientX));
           window.addEventListener('mouseup', endDrag);
 
+          // Proper multi-touch button binding (each button tracks its own touch IDs so nothing sticks or drops!)
+          const buttonTouchSets = {};
+          const clearAllTouchControls = () => {
+            dragTouchId = null;
+            this.touchState.dragX = null;
+            ['left', 'right', 'brake', 'nitro'].forEach(k => {
+              this.touchState[k] = false;
+              if (buttonTouchSets[k]) buttonTouchSets[k].clear();
+              const btnEl = document.getElementById(`touch-${k}`);
+              if (btnEl) btnEl.classList.remove('pressed');
+            });
+          };
+          window.addEventListener('blur', clearAllTouchControls);
+          document.addEventListener('visibilitychange', () => { if (document.hidden) clearAllTouchControls(); });
+
           const bindTouch = (id, key) => {
             const el = document.getElementById(id);
-            const on = (e) => { e.preventDefault(); this.audio.unlock(); this.touchState[key] = true; el.classList.add('pressed'); };
-            const off = (e) => { e.preventDefault(); this.touchState[key] = false; el.classList.remove('pressed'); };
-            el.addEventListener('touchstart', on, { passive: false });
-            el.addEventListener('touchend', off, { passive: false });
-            el.addEventListener('touchcancel', off, { passive: false });
-            el.addEventListener('mousedown', on);
-            el.addEventListener('mouseup', off);
-            el.addEventListener('mouseleave', off);
+            const activeIds = new Set();
+            buttonTouchSets[key] = activeIds;
+            const syncBtn = () => {
+              const pressed = activeIds.size > 0;
+              this.touchState[key] = pressed;
+              el.classList.toggle('pressed', pressed);
+            };
+            el.addEventListener('touchstart', (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              this.audio.unlock();
+              for (const t of e.changedTouches) activeIds.add(t.identifier);
+              syncBtn();
+            }, { passive: false });
+            const endBtnTouch = (e) => {
+              let changed = false;
+              for (const t of e.changedTouches) {
+                if (activeIds.delete(t.identifier)) changed = true;
+              }
+              if (changed) { e.preventDefault(); syncBtn(); }
+            };
+            el.addEventListener('touchend', endBtnTouch, { passive: false });
+            el.addEventListener('touchcancel', endBtnTouch, { passive: false });
+            window.addEventListener('touchend', endBtnTouch, { passive: true });
+            window.addEventListener('touchcancel', endBtnTouch, { passive: true });
+            el.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); this.audio.unlock(); this.touchState[key] = true; el.classList.add('pressed'); });
+            const mouseOff = () => { if (activeIds.size === 0) { this.touchState[key] = false; el.classList.remove('pressed'); } };
+            el.addEventListener('mouseup', mouseOff);
+            el.addEventListener('mouseleave', mouseOff);
           };
           bindTouch('touch-left', 'left');
           bindTouch('touch-right', 'right');
